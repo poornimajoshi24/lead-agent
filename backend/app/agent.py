@@ -229,3 +229,18 @@ def _dispatch(db, lead, now, name, args):
 def has_open_action(db: Session, lead_id: int) -> bool:
     return db.scalars(select(ActionLog.id).where(ActionLog.lead_id == lead_id,
                                                  ActionLog.status.in_(OPEN_STATUSES))).first() is not None
+
+
+def supersede_agent_suggestions(db: Session, lead_id: int) -> int:
+    """New info arrived (e.g. the same person filled a 2nd form): cancel the agent's
+    still-pending suggestions so it can decide again with the full picture."""
+    old = db.scalars(select(ActionLog).where(ActionLog.lead_id == lead_id,
+                                             ActionLog.status == "pending_approval",
+                                             ActionLog.decided_by.in_(("llm", "fallback")))).all()
+    for a in old:
+        if (a.details or {}).get("edited_by_human"):
+            continue
+        a.status = "cancelled"
+        a.details = {**(a.details or {}), "cancel_reason": "superseded: new info for this lead"}
+    db.commit()
+    return len(old)

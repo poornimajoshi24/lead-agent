@@ -63,8 +63,10 @@ def fallback_decision(db: Session, lead: Lead, now: Optional[datetime] = None) -
         return AgentDecision(action_type="call_task", channel="call", message_draft=call_text(lead),
                              reason=f"Hot lead (score {lead.score}), so a fast call converts best.")
     if "whatsapp" in allowed and lead.score >= 40:
+        why = (f"Score {lead.score}, but they are only exploring, so a soft WhatsApp instead of a call."
+               if just_looking and lead.score >= 70 else f"Score {lead.score} and the lead gave WhatsApp consent.")
         return AgentDecision(action_type="whatsapp_message", channel="whatsapp", message_draft=whatsapp_text(lead),
-                             reason=f"Warm lead (score {lead.score}) with WhatsApp consent.")
+                             reason=why)
     if "email" in allowed:
         return AgentDecision(action_type="email_followup", channel="email", message_draft=email_text(lead),
                              reason=f"Score {lead.score}: a low-pressure email fits best.")

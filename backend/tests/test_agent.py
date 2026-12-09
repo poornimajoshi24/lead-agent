@@ -151,3 +151,26 @@ def test_run_agent_endpoint(client):
     r = client.post(f"/leads/{lead_id}/run-agent").json()
     assert r["mode"] == "fallback" and r["steps"][-1]["tool"] == "fallback"
     assert client.post("/leads/999/run-agent").status_code == 404
+
+
+def test_parallel_background_runs_make_only_one_action(client, db):
+    """Two webhooks for the same person at the same moment -> still one pending action."""
+    import threading as th
+    from app.main import _agent_in_background
+    _, leads, _ = parse_payload(google_payload(lead_id="race-1"))
+    lead_id = ingest_lead(db, leads[0], now=NOW).lead_id
+    threads = [th.Thread(target=_agent_in_background, args=(lead_id,)) for _ in range(5)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    db.expire_all()
+    assert len(db.get(Lead, lead_id).actions) == 1
+
+
+def test_second_form_from_same_person_redoes_the_suggestion(client, db):
+    from tests.conftest import meta_payload
+    lid = client.post("/webhooks/leads", json=meta_payload(leadgen_id="m-1")).json()["results"][0]["lead_id"]
+    client.post("/webhooks/leads", json=google_payload(lead_id="g-1"))  # same person, more info
+    statuses = sorted(a.status for a in db.get(Lead, lid).actions)
+    assert statuses == ["cancelled", "pending_approval"]
+    newest = max(db.get(Lead, lid).actions, key=lambda a: a.id)
+    assert f"score {db.get(Lead, lid).score}" in newest.reason or newest.action_type != "call_task"

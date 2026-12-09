@@ -1,4 +1,5 @@
 """FastAPI app. Run: uvicorn app.main:app --reload  (from the backend/ folder)."""
+import threading
 from contextlib import asynccontextmanager
 from typing import Optional
 
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from . import config
 from . import db as dbmod
-from .agent import has_open_action, run_agent
+from .agent import has_open_action, run_agent, supersede_agent_suggestions
 from .db import Base, SessionLocal, engine, get_db
 from .ingest import PayloadError, detect_format, ingest_lead, parse_payload
 from .actions import ActionError, approve_action, reject_action
@@ -71,17 +72,29 @@ def receive_leads(background: BackgroundTasks, payload: dict = Body(...), db: Se
 
     results = [ingest_lead(db, nl).__dict__ for nl in leads]
     if config.AUTO_RUN_AGENT:
-        for lead_id in {r["lead_id"] for r in results if r["status"] in ("created", "merged")}:
-            background.add_task(_agent_in_background, lead_id)
+        for r in results:
+            if r["status"] in ("created", "merged"):
+                background.add_task(_agent_in_background, r["lead_id"], r["status"] == "merged")
     return {"format": fmt, "received": len(leads), "results": results, "skipped": skipped}
 
 
-def _agent_in_background(lead_id: int) -> None:
+_lead_locks: dict[int, threading.Lock] = {}
+_locks_guard = threading.Lock()
+
+
+def _agent_in_background(lead_id: int, new_info: bool = False) -> None:
     """Runs after the webhook has answered (Meta/Google expect a fast 200).
-    Uses its own DB session because the request's session is already closed."""
-    with dbmod.SessionLocal() as db:
-        if not has_open_action(db, lead_id):
-            run_agent(db, lead_id)
+    Uses its own DB session because the request's session is already closed.
+    A per-lead lock stops two webhooks for the same person (e.g. Meta + Google a second
+    apart) from running the agent twice. (Several servers would need a DB lock instead.)"""
+    with _locks_guard:
+        lock = _lead_locks.setdefault(lead_id, threading.Lock())
+    with lock:
+        with dbmod.SessionLocal() as db:
+            if new_info:  # same person sent more info: redo the agent's suggestion (not human-touched ones)
+                supersede_agent_suggestions(db, lead_id)
+            if not has_open_action(db, lead_id):
+                run_agent(db, lead_id)
 
 
 # ------------------------------------------------------------------ 8. STOP handling
