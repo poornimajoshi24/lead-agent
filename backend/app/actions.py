@@ -77,7 +77,7 @@ def _execute(db: Session, log: ActionLog, now: datetime) -> None:
     log.status = "executed"
     log.executed_at = now
     lead = db.get(Lead, log.lead_id)
-    db.add(LeadEvent(lead_id=log.lead_id, event_type="message_sent", source="system",
+    db.add(LeadEvent(lead=lead, event_type="message_sent", source="system",
                      payload={"action_id": log.id, "channel": log.channel, "simulated": True},
                      created_at=now))
     if lead and lead.stage == "new" and log.channel != "internal":

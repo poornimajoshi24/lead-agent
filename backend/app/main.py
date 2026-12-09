@@ -6,7 +6,7 @@ from fastapi import BackgroundTasks, Body, Depends, FastAPI, HTTPException, Quer
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import config
@@ -14,7 +14,8 @@ from . import db as dbmod
 from .agent import has_open_action, run_agent
 from .db import Base, SessionLocal, engine, get_db
 from .ingest import PayloadError, detect_format, ingest_lead, parse_payload
-from .models import Lead, PolicyRule
+from .actions import ActionError, approve_action, reject_action
+from .models import ActionLog, Lead, PolicyRule
 from .policy import check_policy
 from .replies import handle_reply, parse_replies
 from .scoring import breakdown_text, priority_label
@@ -121,11 +122,19 @@ def lead_summary(lead: Lead) -> dict:
         "score": lead.score,
         "priority": priority_label(lead.score),
         "score_summary": breakdown_text(lead.score_breakdown or []),
+        "latest_action": _latest_action(lead),
         "opted_out": bool(prefs and prefs.opted_out),
         "whatsapp_consent": bool(prefs and prefs.whatsapp_consent),
         "created_at": lead.created_at.isoformat() if lead.created_at else None,
         "last_activity_at": lead.last_activity_at.isoformat() if lead.last_activity_at else None,
     }
+
+
+def _latest_action(lead: Lead):
+    if not lead.actions:
+        return None
+    a = max(lead.actions, key=lambda x: (x.created_at, x.id))
+    return {"id": a.id, "action_type": a.action_type, "status": a.status}
 
 
 @app.get("/leads")
@@ -145,11 +154,7 @@ def get_lead(lead_id: int, db: Session = Depends(get_db)):
         "score_breakdown": lead.score_breakdown,
         "events": [{"id": e.id, "type": e.event_type, "source": e.source, "external_id": e.external_id,
                     "payload": e.payload, "created_at": e.created_at.isoformat()} for e in lead.events],
-        "actions": [{"id": a.id, "action_type": a.action_type, "channel": a.channel, "status": a.status,
-                     "message": a.message, "reason": a.reason, "decided_by": a.decided_by,
-                     "policy_checks": a.policy_checks, "details": a.details,
-                     "scheduled_for": a.scheduled_for.isoformat() if a.scheduled_for else None,
-                     "created_at": a.created_at.isoformat()} for a in lead.actions],
+        "actions": [action_dict(a) for a in lead.actions],
     }
 
 
@@ -157,6 +162,56 @@ def get_lead(lead_id: int, db: Session = Depends(get_db)):
 def policy_check(lead_id: int, channel: str, db: Session = Depends(get_db)):
     """Dry run: would this channel be allowed right now, and why?"""
     return check_policy(db, lead_id, channel).to_dict()
+
+
+# ------------------------------------------------------------------ 9. dashboard: numbers + approve / reject
+@app.get("/stats")
+def stats(db: Session = Depends(get_db)):
+    count = lambda q: db.scalar(select(func.count()).select_from(q.subquery()))
+    return {
+        "total_leads": count(select(Lead.id)),
+        "hot_leads": count(select(Lead.id).where(Lead.score >= config.HOT_LEAD_THRESHOLD)),
+        "actions_pending": count(select(ActionLog.id).where(ActionLog.status == "pending_approval")),
+        "blocked_by_policy": count(select(ActionLog.id).where(ActionLog.status == "blocked")),
+    }
+
+
+class ApproveBody(BaseModel):
+    message: Optional[str] = None  # the human may edit the draft before approving
+
+
+def action_dict(a: ActionLog) -> dict:
+    return {"id": a.id, "lead_id": a.lead_id, "action_type": a.action_type, "channel": a.channel,
+            "status": a.status, "message": a.message, "reason": a.reason, "decided_by": a.decided_by,
+            "policy_checks": a.policy_checks, "details": a.details,
+            "scheduled_for": a.scheduled_for.isoformat() if a.scheduled_for else None,
+            "executed_at": a.executed_at.isoformat() if a.executed_at else None,
+            "created_at": a.created_at.isoformat()}
+
+
+@app.post("/actions/{action_id}/approve")
+def approve(action_id: int, body: Optional[ApproveBody] = None, db: Session = Depends(get_db)):
+    """Human approves. Policy is checked again; the send is SIMULATED (only logged)."""
+    a = db.get(ActionLog, action_id)
+    if a is None:
+        raise HTTPException(404, "action not found")
+    if body and body.message and a.status == "pending_approval":
+        a.message = body.message
+        a.details = {**(a.details or {}), "edited_by_human": True}
+    try:
+        return action_dict(approve_action(db, action_id))
+    except ActionError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/actions/{action_id}/reject")
+def reject(action_id: int, db: Session = Depends(get_db)):
+    if db.get(ActionLog, action_id) is None:
+        raise HTTPException(404, "action not found")
+    try:
+        return action_dict(reject_action(db, action_id))
+    except ActionError as e:
+        raise HTTPException(409, str(e))
 
 
 # ------------------------------------------------------------------ policy rules (stored as data)
