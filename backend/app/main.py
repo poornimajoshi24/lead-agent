@@ -16,6 +16,7 @@ from .db import Base, SessionLocal, engine, get_db
 from .ingest import PayloadError, detect_format, ingest_lead, parse_payload
 from .models import Lead, PolicyRule
 from .policy import check_policy
+from .replies import handle_reply, parse_replies
 from .scoring import breakdown_text, priority_label
 from .seed import seed_policy_rules
 
@@ -80,6 +81,14 @@ def _agent_in_background(lead_id: int) -> None:
     with dbmod.SessionLocal() as db:
         if not has_open_action(db, lead_id):
             run_agent(db, lead_id)
+
+
+# ------------------------------------------------------------------ 8. STOP handling
+@app.post("/webhooks/whatsapp-reply")
+def whatsapp_reply(payload: dict = Body(...), db: Session = Depends(get_db)):
+    """A lead replied on WhatsApp. 'STOP' -> unsubscribed + every pending action cancelled.
+    Always answers 200 (WhatsApp retries on errors), with what happened per message."""
+    return {"results": [handle_reply(db, r) for r in parse_replies(payload)]}
 
 
 # ------------------------------------------------------------------ 6. the agent
