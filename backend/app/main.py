@@ -1,0 +1,112 @@
+"""FastAPI app. Run: uvicorn app.main:app --reload  (from the backend/ folder)."""
+from contextlib import asynccontextmanager
+
+from fastapi import Body, Depends, FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import config
+from .db import Base, engine, get_db
+from .ingest import PayloadError, detect_format, ingest_lead, parse_payload
+from .models import Lead
+from .scoring import breakdown_text, priority_label
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Simple on purpose: create tables on startup. Next step would be Alembic migrations.
+    Base.metadata.create_all(engine)
+    yield
+
+
+app = FastAPI(title="Lead Agent API", version="0.1.0", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://localhost:3000"],
+                   allow_methods=["*"], allow_headers=["*"])
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+# ------------------------------------------------------------------ 1. lead intake
+@app.get("/webhooks/leads", response_class=PlainTextResponse)
+def meta_verify(mode: str = Query(None, alias="hub.mode"),
+                token: str = Query(None, alias="hub.verify_token"),
+                challenge: str = Query(None, alias="hub.challenge")):
+    """Meta calls this once when you register the webhook; we echo the challenge back."""
+    if mode == "subscribe" and token == config.META_VERIFY_TOKEN:
+        return challenge or ""
+    raise HTTPException(403, "verification failed")
+
+
+@app.post("/webhooks/leads")
+def receive_leads(payload: dict = Body(...), db: Session = Depends(get_db)):
+    fmt = detect_format(payload)
+    if fmt is None:
+        raise HTTPException(422, "unknown payload: expected Meta Lead Ads or Google Ads lead form format")
+
+    if fmt == "google" and config.GOOGLE_WEBHOOK_KEY:
+        # Google's own docs sample spells it "Google_key" sometimes, so accept both.
+        key = payload.get("google_key") or payload.get("Google_key")
+        if key != config.GOOGLE_WEBHOOK_KEY:
+            raise HTTPException(401, "invalid google_key")
+
+    try:
+        fmt, leads, skipped = parse_payload(payload)
+    except PayloadError as e:
+        raise HTTPException(422, str(e))
+
+    results = [ingest_lead(db, nl).__dict__ for nl in leads]
+    return {"format": fmt, "received": len(leads), "results": results, "skipped": skipped}
+
+
+# ------------------------------------------------------------------ read APIs (dashboard uses these)
+def lead_summary(lead: Lead) -> dict:
+    prefs = lead.preferences
+    return {
+        "id": lead.id,
+        "full_name": lead.full_name,
+        "phone": lead.phone,
+        "email": lead.email,
+        "city": lead.city,
+        "source": lead.source,
+        "sources": lead.sources,
+        "platform": lead.platform,
+        "campaign": lead.campaign,
+        "stage": lead.stage,
+        "score": lead.score,
+        "priority": priority_label(lead.score),
+        "score_summary": breakdown_text(lead.score_breakdown or []),
+        "opted_out": bool(prefs and prefs.opted_out),
+        "whatsapp_consent": bool(prefs and prefs.whatsapp_consent),
+        "created_at": lead.created_at.isoformat() if lead.created_at else None,
+        "last_activity_at": lead.last_activity_at.isoformat() if lead.last_activity_at else None,
+    }
+
+
+@app.get("/leads")
+def list_leads(db: Session = Depends(get_db)):
+    leads = db.scalars(select(Lead).order_by(Lead.score.desc(), Lead.last_activity_at.desc())).all()
+    return [lead_summary(l) for l in leads]
+
+
+@app.get("/leads/{lead_id}")
+def get_lead(lead_id: int, db: Session = Depends(get_db)):
+    lead = db.get(Lead, lead_id)
+    if not lead:
+        raise HTTPException(404, "lead not found")
+    return {
+        **lead_summary(lead),
+        "form_answers": lead.form_answers,
+        "score_breakdown": lead.score_breakdown,
+        "events": [{"id": e.id, "type": e.event_type, "source": e.source, "external_id": e.external_id,
+                    "payload": e.payload, "created_at": e.created_at.isoformat()} for e in lead.events],
+        "actions": [{"id": a.id, "action_type": a.action_type, "channel": a.channel, "status": a.status,
+                     "message": a.message, "reason": a.reason, "decided_by": a.decided_by,
+                     "policy_checks": a.policy_checks, "details": a.details,
+                     "scheduled_for": a.scheduled_for.isoformat() if a.scheduled_for else None,
+                     "created_at": a.created_at.isoformat()} for a in lead.actions],
+    }
