@@ -13,6 +13,12 @@ from app.main import app
 from app.seed import seed_policy_rules
 
 
+@pytest.fixture(autouse=True)
+def no_real_llm(monkeypatch):
+    """Tests never call a real LLM, even if a key is set in .env."""
+    monkeypatch.setattr("app.config.LLM_API_KEY", "")
+
+
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
@@ -24,8 +30,10 @@ def db():
 
 
 @pytest.fixture
-def client(db):
+def client(db, monkeypatch):
     app.dependency_overrides[get_db] = lambda: db
+    # background agent runs open their own session -> point them at the test DB too
+    monkeypatch.setattr("app.db.SessionLocal", sessionmaker(bind=db.get_bind(), autoflush=False, expire_on_commit=False))
     yield TestClient(app)  # not used as a context manager -> startup hook (real DB) is skipped
     app.dependency_overrides.clear()
 

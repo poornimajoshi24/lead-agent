@@ -2,7 +2,7 @@
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from fastapi import Body, Depends, FastAPI, HTTPException, Query
+from fastapi import BackgroundTasks, Body, Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
@@ -10,6 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import config
+from . import db as dbmod
+from .agent import has_open_action, run_agent
 from .db import Base, SessionLocal, engine, get_db
 from .ingest import PayloadError, detect_format, ingest_lead, parse_payload
 from .models import Lead, PolicyRule
@@ -49,7 +51,7 @@ def meta_verify(mode: str = Query(None, alias="hub.mode"),
 
 
 @app.post("/webhooks/leads")
-def receive_leads(payload: dict = Body(...), db: Session = Depends(get_db)):
+def receive_leads(background: BackgroundTasks, payload: dict = Body(...), db: Session = Depends(get_db)):
     fmt = detect_format(payload)
     if fmt is None:
         raise HTTPException(422, "unknown payload: expected Meta Lead Ads or Google Ads lead form format")
@@ -66,7 +68,31 @@ def receive_leads(payload: dict = Body(...), db: Session = Depends(get_db)):
         raise HTTPException(422, str(e))
 
     results = [ingest_lead(db, nl).__dict__ for nl in leads]
+    if config.AUTO_RUN_AGENT:
+        for lead_id in {r["lead_id"] for r in results if r["status"] in ("created", "merged")}:
+            background.add_task(_agent_in_background, lead_id)
     return {"format": fmt, "received": len(leads), "results": results, "skipped": skipped}
+
+
+def _agent_in_background(lead_id: int) -> None:
+    """Runs after the webhook has answered (Meta/Google expect a fast 200).
+    Uses its own DB session because the request's session is already closed."""
+    with dbmod.SessionLocal() as db:
+        if not has_open_action(db, lead_id):
+            run_agent(db, lead_id)
+
+
+# ------------------------------------------------------------------ 6. the agent
+@app.post("/leads/{lead_id}/run-agent")
+def run_agent_now(lead_id: int, db: Session = Depends(get_db)):
+    """Run the agent for one lead right now and return its decision + step-by-step trace."""
+    if not db.get(Lead, lead_id):
+        raise HTTPException(404, "lead not found")
+    run = run_agent(db, lead_id)
+    a = run.action
+    return {"mode": run.mode, "fallback_reason": run.fallback_reason, "steps": run.steps,
+            "action": {"id": a.id, "action_type": a.action_type, "channel": a.channel, "status": a.status,
+                       "message": a.message, "reason": a.reason, "policy": a.policy_checks}}
 
 
 # ------------------------------------------------------------------ read APIs (dashboard uses these)

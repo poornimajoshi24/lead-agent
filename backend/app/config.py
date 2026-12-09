@@ -33,3 +33,14 @@ META_VERIFY_TOKEN = os.getenv("META_VERIFY_TOKEN", "lead-agent-verify")
 BUSINESS_TIMEZONE = os.getenv("BUSINESS_TIMEZONE", "Asia/Kolkata")
 
 HOT_LEAD_THRESHOLD = 70
+
+# ---- LLM (any OpenAI-compatible API: OpenAI, Groq, Gemini's OpenAI endpoint, Ollama...)
+# No key = the agent uses the rule-based fallback, so the app always works.
+LLM_API_KEY = os.getenv("LLM_API_KEY", "")
+LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.openai.com/v1")
+LLM_MODEL = os.getenv("LLM_MODEL", "gpt-4o-mini")
+LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "20"))
+AGENT_MAX_STEPS = 5
+
+# Run the agent automatically when a new lead arrives.
+AUTO_RUN_AGENT = os.getenv("AUTO_RUN_AGENT", "true").lower() == "true"
