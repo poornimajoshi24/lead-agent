@@ -77,3 +77,10 @@ def test_leads_sorted_by_score(client):
     client.post("/webhooks/leads", json=google_payload(lead_id="g-1", phone="9000000002", email="b@x.com"))
     scores = [l["score"] for l in client.get("/leads").json()]
     assert scores == sorted(scores, reverse=True)
+
+
+def test_policy_rules_editable_via_api(client):
+    r = client.patch("/policy-rules/contact_cooldown", json={"params": {"hours": 48}})
+    assert r.json()["params"]["hours"] == 48
+    names = [x["name"] for x in client.get("/policy-rules").json()]
+    assert names == ["opt_out_block", "contact_cooldown", "whatsapp_consent_required", "quiet_hours"]

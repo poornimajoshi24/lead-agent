@@ -1,23 +1,29 @@
 """FastAPI app. Run: uvicorn app.main:app --reload  (from the backend/ folder)."""
 from contextlib import asynccontextmanager
+from typing import Optional
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import config
-from .db import Base, engine, get_db
+from .db import Base, SessionLocal, engine, get_db
 from .ingest import PayloadError, detect_format, ingest_lead, parse_payload
-from .models import Lead
+from .models import Lead, PolicyRule
+from .policy import check_policy
 from .scoring import breakdown_text, priority_label
+from .seed import seed_policy_rules
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Simple on purpose: create tables on startup. Next step would be Alembic migrations.
     Base.metadata.create_all(engine)
+    with SessionLocal() as db:
+        seed_policy_rules(db)
     yield
 
 
@@ -110,3 +116,38 @@ def get_lead(lead_id: int, db: Session = Depends(get_db)):
                      "scheduled_for": a.scheduled_for.isoformat() if a.scheduled_for else None,
                      "created_at": a.created_at.isoformat()} for a in lead.actions],
     }
+
+
+@app.get("/leads/{lead_id}/policy-check")
+def policy_check(lead_id: int, channel: str, db: Session = Depends(get_db)):
+    """Dry run: would this channel be allowed right now, and why?"""
+    return check_policy(db, lead_id, channel).to_dict()
+
+
+# ------------------------------------------------------------------ policy rules (stored as data)
+class RuleUpdate(BaseModel):
+    enabled: Optional[bool] = None
+    params: Optional[dict] = None
+
+
+def rule_dict(r: PolicyRule) -> dict:
+    return {"name": r.name, "description": r.description, "params": r.params, "enabled": r.enabled}
+
+
+@app.get("/policy-rules")
+def list_rules(db: Session = Depends(get_db)):
+    return [rule_dict(r) for r in db.scalars(select(PolicyRule).order_by(PolicyRule.id)).all()]
+
+
+@app.patch("/policy-rules/{name}")
+def update_rule(name: str, update: RuleUpdate, db: Session = Depends(get_db)):
+    """Change a rule without touching code, e.g. {"params": {"hours": 48}}."""
+    rule = db.scalars(select(PolicyRule).where(PolicyRule.name == name)).first()
+    if not rule:
+        raise HTTPException(404, "rule not found")
+    if update.enabled is not None:
+        rule.enabled = update.enabled
+    if update.params is not None:
+        rule.params = {**rule.params, **update.params}
+    db.commit()
+    return rule_dict(rule)
