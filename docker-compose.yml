@@ -1,0 +1,19 @@
+# Day 1: only the database. Day 3 adds the backend + frontend so `docker compose up` runs everything.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: lead
+      POSTGRES_PASSWORD: lead
+      POSTGRES_DB: leads
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lead -d leads"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  pgdata:
