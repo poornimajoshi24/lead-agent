@@ -106,10 +106,10 @@ python3 eval/run_eval.py
 - **LLM:** put `LLM_API_KEY` in `.env`. Any OpenAI-compatible API works (OpenAI, Groq, Gemini, Ollama); set `LLM_BASE_URL` and `LLM_MODEL` to match.
 
 ### Demo (2 minutes)
-1. Send a new lead and it appears on the dashboard, already scored, with a proposed action.
-2. Open it to see the score breakdown, the agent's steps and the proposed WhatsApp message.
-3. Click Approve and it's logged as sent (simulated).
-4. Send STOP from that number: `curl -X POST localhost:8000/webhooks/whatsapp-reply -H 'content-type: application/json' -d '{"from":"+91XXXXXXXXXX","text":"STOP"}'`. The pending action is cancelled, the lead is unsubscribed, and the agent is blocked next time.
+1. `python3 scripts/demo.py lead` sends a fresh lead, Priya, who wrote "don't call, WhatsApp is fine". She appears on the dashboard, already scored, with a proposed action.
+2. Open her to see the score breakdown and the AI's steps: it proposes **WhatsApp, not a call**, because of what she wrote (the rules alone would have said "call").
+3. Click Approve, and it's logged as sent (simulated).
+4. `python3 scripts/demo.py stop` sends STOP from her number. The pending action is cancelled, she's unsubscribed, and the agent is blocked next time.
 5. `python3 eval/run_eval.py` and `pytest`.
 
 ### API
