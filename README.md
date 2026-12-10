@@ -8,6 +8,8 @@ An AI agent that takes leads from **Meta Lead Ads** and **Google Ads lead forms*
 
 ## For reviewers (2-minute version)
 
+▶️ **[Watch the 2-minute demo video](docs/lead-agent-demo.mp4)** (real dashboard, real AI decisions from a Groq run)
+
 | | |
 |---|---|
 | **What it does** | Takes leads from Meta Lead Ads + Google Ads (real webhook formats), cleans + dedupes them, scores them 0-100 with reasons, and an AI agent proposes the next action. A policy layer and guardrails the AI can't skip check every action, and a human approves it. STOP on WhatsApp cancels everything. |
