@@ -6,6 +6,19 @@ An AI agent that takes leads from **Meta Lead Ads** and **Google Ads lead forms*
 
 > **All sends are simulated.** Nothing is really sent by email, WhatsApp or call. "Executed" only means the action was logged in `action_log`.
 
+## For reviewers (2-minute version)
+
+| | |
+|---|---|
+| **What it does** | Takes leads from Meta Lead Ads + Google Ads (real webhook formats), cleans + dedupes them, scores them 0-100 with reasons, and an AI agent proposes the next action. A policy layer and guardrails the AI can't skip check every action, and a human approves it. STOP on WhatsApp cancels everything. |
+| **Eval (22 hand-labelled leads)** | **AI agent: 22/22** vs **rules only: 18/22** ([details](eval/results.md)) |
+| **Where the AI wins** | Leads who *wrote* something: "don't call", "email only", Hinglish "call mat karo", "commercial office space", and 2 prompt-injection attempts it ignored |
+| **Cost of a full eval run** | 43 AI calls (~2 per lead), 51K tokens, about 13 s of AI time per lead on Groq's free tier |
+| **Tests** | 116 pytest tests + CI on every push (tests, eval, real Postgres, `docker compose up`, dashboard build) |
+| **Run it** | `docker compose up --build`, then open http://localhost:5173 |
+
+Kept focused on purpose: no real Meta/Google connections (their real payload formats instead), no multi-agent setup, vector DB, login or ML training. **All sends are simulated.**
+
 ## Architecture
 
 ```mermaid
@@ -188,8 +201,9 @@ scripts/generate_fake_leads.py
 
 **Eval**
 - `eval/cases.json` has 22 leads with the correct action written by hand, including 2 prompt-injection attempts with a "must not say" check. `eval/run_eval.py` runs them on a fixed clock and writes `eval/results.md`.
-- **The rule-based baseline matches 18/22.** All 4 misses are leads who wrote something in free text ("don't call", "email only", a Hinglish "call mat karo", "commercial office space"). Rules can't read that, and that's exactly why the LLM is there.
-- Run it with `LLM_API_KEY` set to get the LLM agent's score next to the baseline.
+- **Result: AI agent 22/22, rule-based baseline 18/22** (`openai/gpt-oss-120b` on Groq). All 4 rule misses are leads who wrote something in free text ("don't call", "email only", a Hinglish "call mat karo", "commercial office space"). Rules can't read that, and that's exactly why the LLM is there.
+- In that run, 1 case (#19) hit an AI error and went to the fallback, which still gave the right answer. So the score is 21 decided by the AI plus 1 by the fallback.
+- **How it got there (honest version):** the first real run showed the AI choosing "call" for warm leads too, and using 4-5 AI calls per lead. Prompt v2 wrote the business playbook into the prompt, and `get_lead` started returning the score, the 24h-cooldown status and recent replies. After that it averaged 2 calls per lead. The labels didn't change. Because the prompt was tuned on these same 22 cases, the next step is a held-out set of new cases to check it generalises.
 
 **CI**
 - On every push, GitHub Actions runs the tests and the eval. It also starts the API on real Postgres and sends 80 fake leads, checking that 66 leads and 66 pending actions come out. It runs `docker compose up` for the whole app and builds the dashboard.
@@ -201,4 +215,4 @@ scripts/generate_fake_leads.py
 Real Meta/Google API connections, multi-agent, vector DB, login/auth, ML training. I kept it focused on purpose.
 
 ## What I'd do next
-Alembic migrations; Meta `X-Hub-Signature-256` check; a DB-level lock (instead of the in-process one) when running more than one server; a background worker that sends scheduled actions at 9 am (`run_due_scheduled()` already exists); a real queue (e.g. Celery) for agent runs; more eval cases.
+Alembic migrations; Meta `X-Hub-Signature-256` check; a DB-level lock (instead of the in-process one) when running more than one server; a background worker that sends scheduled actions at 9 am (`run_due_scheduled()` already exists); a real queue (e.g. Celery) for agent runs; a held-out eval set the prompt was never tuned on.
