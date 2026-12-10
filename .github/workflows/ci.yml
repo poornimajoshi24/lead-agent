@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    name: Backend tests + eval
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install
+        run: pip install -r backend/requirements.txt
+      - name: Run tests
+        working-directory: backend
+        run: pytest
+      - name: Run eval (rule-based baseline, no API key needed)
+        run: python eval/run_eval.py --rules-only
+
+  postgres:
+    name: Full pipeline on PostgreSQL
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:16
+        env:
+          POSTGRES_USER: lead
+          POSTGRES_PASSWORD: lead
+          POSTGRES_DB: leads
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U lead" --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg2://lead:lead@localhost:5432/leads
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r backend/requirements.txt
+      - name: Start API on Postgres
+        working-directory: backend
+        run: |
+          uvicorn app.main:app --port 8000 &
+          for i in $(seq 1 30); do curl -sf localhost:8000/health && break; sleep 1; done
+      - name: Send 80 fake leads and check the numbers
+        run: |
+          python scripts/generate_fake_leads.py --send http://localhost:8000/webhooks/leads
+          sleep 2
+          curl -s localhost:8000/stats | tee stats.json
+          python -c "import json; s=json.load(open('stats.json')); assert s['total_leads']==66, s; assert s['actions_pending']==66, s"
+
+  frontend:
+    name: Dashboard build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - working-directory: frontend
+        run: npm ci && npm run build
