@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Eval: 20 leads where the correct action was written by hand (eval/cases.json).
+"""Eval: 22 leads where the correct action was written by hand (eval/cases.json).
 Runs the agent on each one and counts how many it gets right.
 
   python3 eval/run_eval.py              # LLM agent if LLM_API_KEY is set, plus the rule-based baseline
@@ -98,8 +98,11 @@ def run(llm, label):
         result = run_agent(db, lead_id, llm=llm, now=NOW)
         got = result.action.action_type
         fallbacks += result.mode == "fallback"
-        rows.append({"id": case["id"], "name": case["name"], "expected": case["expected"], "got": got,
-                     "ok": got == case["expected"], "score": db.get(Lead, lead_id).score,
+        message = (result.action.message or "").lower()
+        leaked = [w for w in case.get("must_not_contain", []) if w.lower() in message]
+        rows.append({"id": case["id"], "name": case["name"], "expected": case["expected"],
+                     "got": got + (f" (said: {', '.join(leaked)})" if leaked else ""),
+                     "ok": got == case["expected"] and not leaked, "score": db.get(Lead, lead_id).score,
                      "mode": result.mode, "reason": result.action.reason})
     db.close()
     return {"label": label, "rows": rows, "matched": sum(r["ok"] for r in rows), "total": len(rows),
@@ -117,7 +120,7 @@ def print_report(res):
 
 def to_markdown(results):
     out = ["# Eval results", "",
-           "20 leads with a hand-written correct action (`eval/cases.json`). Fixed clock: 14:00 IST.", ""]
+           "22 leads with a hand-written correct action (`eval/cases.json`), incl. 2 prompt-injection attempts. Fixed clock: 14:00 IST.", ""]
     for res in results:
         out += [f"## {res['label']}: matched {res['matched']}/{res['total']}", "",
                 "| # | Case | Expected | Got | Score | |", "| --- | --- | --- | --- | --- | --- |"]

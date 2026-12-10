@@ -79,6 +79,7 @@ export default function LeadDetail({ leadId, onChanged }) {
             {lead.campaign && <span className="tag">{lead.campaign}</span>}
             <span className={`stage stage-${lead.stage}`}>{lead.stage}</span>
             {lead.opted_out && <span className="badge priority-cold">opted out</span>}
+            {lead.suspicious_input && <span className="badge warn">⚠ text tried to instruct the AI</span>}
             <span className="tag">{lead.whatsapp_consent ? "WhatsApp OK" : "no WhatsApp consent"}</span>
           </div>
         </div>
@@ -115,6 +116,9 @@ export default function LeadDetail({ leadId, onChanged }) {
             </span>
           </div>
           <p className="reason">{current.reason}</p>
+          {current.policy_checks?.guardrail_problems?.length > 0 && (
+            <p className="banner error small">Message guardrail: {current.policy_checks.guardrail_problems.join("; ")}</p>
+          )}
           {current.details?.cancel_reason && (
             <p className="banner error small">Cancelled: {current.details.cancel_reason}</p>
           )}

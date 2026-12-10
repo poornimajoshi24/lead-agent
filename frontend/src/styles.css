@@ -58,6 +58,7 @@ tbody tr.selected { background: #eef2ff; }
 .priority-hot { background: var(--hot); }
 .priority-warm { background: var(--warm); }
 .priority-cold { background: var(--cold); }
+.badge.warn { background: #fffaeb; color: #b54708; margin-left: 6px; text-transform: none; }
 .tag { background: #f2f4f7; color: #344054; }
 .source-meta { background: #e8efff; color: #1d3fbf; }
 .source-google { background: #e9f7ef; color: #067647; }

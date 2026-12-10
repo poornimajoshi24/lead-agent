@@ -42,7 +42,7 @@ def test_agent_cannot_skip_policy_blocked_action_is_stored_as_blocked(db):
 
 def test_stop_after_proposal_blocks_on_approval(db):
     lead = make_lead(db)
-    log = propose_action(db, lead.id, "whatsapp_message", "Hi!", "follow up", now=NOW)
+    log = propose_action(db, lead.id, "whatsapp_message", "Hi! Reply STOP to opt out.", "follow up", now=NOW)
     assert log.status == "pending_approval"
     opt_out(db, lead)  # lead replies STOP before a human approves
     assert approve_action(db, log.id, now=NOW).status == "blocked"

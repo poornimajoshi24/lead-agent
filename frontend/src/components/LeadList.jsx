@@ -38,7 +38,10 @@ export default function LeadList({ leads, selectedId, onSelect }) {
                   </div>
                 </td>
                 <td>
-                  <div className="name">{l.full_name || "(no name)"}</div>
+                  <div className="name">
+                    {l.full_name || "(no name)"}
+                    {l.suspicious_input && <span className="badge warn" title="Lead text tried to instruct the AI">⚠ injection</span>}
+                  </div>
                   <div className="muted small">{l.city || "–"} · {l.phone || l.email}</div>
                 </td>
                 <td>

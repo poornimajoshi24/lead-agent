@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from .guardrails import scan_answers
 from .cleaning import normalize_email, normalize_name, normalize_phone, normalize_text, parse_yes_no
 from .models import CommunicationPreference, Lead, LeadEvent
 from .schemas import GoogleLeadPayload, MetaLead, MetaLeadgenValue, MetaWebhookPayload
@@ -273,6 +274,10 @@ def ingest_lead(db: Session, nl: NormalizedLead, now: Optional[datetime] = None)
                      external_id=nl.external_id,
                      payload={"campaign": nl.campaign, "platform": nl.platform,
                               "answers": nl.form_answers, "submitted_at": nl.submitted_at.isoformat()}))
+    flags = scan_answers(nl.form_answers)
+    if flags:  # lead-written text that tries to instruct the AI
+        db.add(LeadEvent(lead=lead, event_type="suspicious_input", source=nl.source,
+                         external_id=nl.external_id, payload={"flags": flags}))
     db.flush()
     rescore(lead, now=now)
     db.commit()

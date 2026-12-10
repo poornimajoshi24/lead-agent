@@ -136,6 +136,7 @@ def lead_summary(lead: Lead) -> dict:
         "priority": priority_label(lead.score),
         "score_summary": breakdown_text(lead.score_breakdown or []),
         "latest_action": _latest_action(lead),
+        "suspicious_input": any(e.event_type == "suspicious_input" for e in lead.events),
         "opted_out": bool(prefs and prefs.opted_out),
         "whatsapp_consent": bool(prefs and prefs.whatsapp_consent),
         "created_at": lead.created_at.isoformat() if lead.created_at else None,
@@ -214,6 +215,7 @@ def approve(action_id: int, body: Optional[ApproveBody] = None, db: Session = De
     try:
         return action_dict(approve_action(db, action_id))
     except ActionError as e:
+        db.rollback()  # don't keep a human edit that broke a guardrail
         raise HTTPException(409, str(e))
 
 

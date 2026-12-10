@@ -9,6 +9,7 @@ from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .guardrails import check_message
 from .models import ActionLog, Lead, LeadEvent
 from .policy import check_policy
 from .timeutil import utcnow
@@ -34,13 +35,18 @@ def propose_action(db: Session, lead_id: int, action_type: str, message: Optiona
         raise ActionError(f"unknown action_type '{action_type}'")
     channel = ACTION_CHANNEL[action_type]
     decision = check_policy(db, lead_id, channel, now=now)
+    problems = check_message(channel, message)  # message guardrails, whoever wrote the draft
 
     # Allowed actions wait for a human (human-in-the-loop); blocked ones are logged with the reason.
-    status = "blocked" if decision.outcome == "block" else "pending_approval"
+    status = "blocked" if decision.outcome == "block" or problems else "pending_approval"
+    checks = decision.to_dict()
+    if problems:
+        checks["guardrail_problems"] = problems
+        checks["reasons"] = checks["reasons"] + [f"message guardrail: {p}" for p in problems]
     log = ActionLog(
         lead_id=lead_id, action_type=action_type, channel=channel, status=status,
         message=message, reason=reason, decided_by=decided_by,
-        policy_checks=decision.to_dict(), details=details or {},
+        policy_checks=checks, details=details or {},
         scheduled_for=decision.scheduled_for,
         created_at=now or utcnow(),
     )
@@ -60,7 +66,10 @@ def approve_action(db: Session, action_id: int, now: Optional[datetime] = None) 
         raise ActionError(f"action is '{log.status}', only pending actions can be approved")
 
     decision = check_policy(db, log.lead_id, log.channel, now=now)
-    log.policy_checks = decision.to_dict()
+    problems = check_message(log.channel, log.message)
+    log.policy_checks = {**decision.to_dict(), **({"guardrail_problems": problems} if problems else {})}
+    if problems:
+        raise ActionError("message breaks a guardrail: " + "; ".join(problems))
     if decision.outcome == "block":
         log.status = "blocked"
     elif decision.outcome == "reschedule":
