@@ -8,6 +8,8 @@ An AI agent that takes leads from **Meta Lead Ads** and **Google Ads lead forms*
 
 ## For reviewers (2-minute version)
 
+▶️ **[Watch the 3-minute demo video](https://drive.google.com/file/d/1lmUVKoZMZQDxkL9IqgxGn-QvnYRTPsXG/view?usp=sharing)**: a walkthrough of the real dashboard, narrated by me.
+
 
 | | |
 |---|---|
