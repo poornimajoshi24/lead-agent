@@ -33,11 +33,10 @@ from .timeutil import utcnow
 SYSTEM_PROMPT = """You are the lead follow-up assistant for UrbanNest Homes, a real-estate developer in India.
 For the given lead, decide the ONE best next action.
 
-How to work:
-1. Call get_lead and get_score. Call get_history if useful.
-2. Call check_policy for the channel you want to use.
+How to work (be efficient, you have at most 5 steps):
+1. In your FIRST step, call get_lead and get_score together. Call get_history only if it matters.
+2. Call check_policy for the channel you want to use (skip it if get_lead's allowed_channels already answers it).
 3. Finish by calling propose_action exactly once.
-You have at most 5 steps in total.
 
 Actions:
 - call_task: a sales rep calls within 10 minutes. Best for hot leads who are ready to buy.
@@ -150,8 +149,10 @@ def _short(result: dict) -> dict:
 
 
 # ------------------------------------------------------------------ saving
-def _save(db, lead, decision: AgentDecision, mode, steps, fallback_reason, now) -> ActionLog:
+def _save(db, lead, decision: AgentDecision, mode, steps, fallback_reason, now, usage=None) -> ActionLog:
     details = {"mode": mode, "steps": steps, "fallback_reason": fallback_reason}
+    if usage:
+        details["usage"] = usage
     if decision.action_type == "no_action":
         log = ActionLog(lead_id=lead.id, action_type="no_action", channel="none", status="no_action",
                         message=None, reason=decision.reason, decided_by=mode, details=details,
@@ -163,11 +164,17 @@ def _save(db, lead, decision: AgentDecision, mode, steps, fallback_reason, now) 
                           decided_by=mode, details=details, now=now)
 
 
-def _fallback(db, lead, steps, why, now) -> AgentRun:
+def _fallback(db, lead, steps, why, now, usage=None) -> AgentRun:
     decision = fallback_decision(db, lead, now=now)
     steps = steps + [{"step": len(steps) + 1, "tool": "fallback", "args": {},
                       "result": {"why": why, "decision": decision.action_type}}]
-    return AgentRun(_save(db, lead, decision, "fallback", steps, why, now), "fallback", steps, why)
+    return AgentRun(_save(db, lead, decision, "fallback", steps, why, now, usage), "fallback", steps, why)
+
+
+def _usage(llm):
+    """Calls, tokens and seconds this run used (shown on the dashboard)."""
+    u = getattr(llm, "usage", None)
+    return dict(u, model=getattr(llm, "model", None)) if u else None
 
 
 # ------------------------------------------------------------------ the loop
@@ -181,6 +188,8 @@ def run_agent(db: Session, lead_id: int, llm: Optional[LLMClient] = None,
     if not llm.enabled:
         return _fallback(db, lead, steps, "no LLM API key configured", now)
 
+    if hasattr(llm, "reset_usage"):
+        llm.reset_usage()
     messages = [{"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": f"Decide the next action for lead_id {lead.id}."}]
 
@@ -188,7 +197,7 @@ def run_agent(db: Session, lead_id: int, llm: Optional[LLMClient] = None,
         try:
             reply = llm.chat(messages, TOOLS)
         except LLMError as e:
-            return _fallback(db, lead, steps, f"LLM failed at step {step}: {e}", now)
+            return _fallback(db, lead, steps, f"LLM failed at step {step}: {e}", now, _usage(llm))
 
         calls = reply.get("tool_calls") or []
         messages.append({"role": "assistant", "content": reply.get("content"), "tool_calls": calls or None}
@@ -209,11 +218,12 @@ def run_agent(db: Session, lead_id: int, llm: Optional[LLMClient] = None,
             steps.append({"step": step, "tool": name, "args": args, "thought": reply.get("content"),
                           "result": _short(result)})
             messages.append({"role": "tool", "tool_call_id": call.get("id", f"call_{step}"),
-                             "content": json.dumps(result, default=str)})
+                             "content": json.dumps(result, default=str, separators=(",", ":"))})
             if decision is not None:
-                return AgentRun(_save(db, lead, decision, "llm", steps, None, now), "llm", steps)
+                return AgentRun(_save(db, lead, decision, "llm", steps, None, now, _usage(llm)), "llm", steps)
 
-    return _fallback(db, lead, steps, f"agent hit the {max_steps}-step limit without a valid action", now)
+    return _fallback(db, lead, steps, f"agent hit the {max_steps}-step limit without a valid action", now,
+                     _usage(llm))
 
 
 def _dispatch(db, lead, now, name, args):

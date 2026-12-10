@@ -125,3 +125,4 @@ button:disabled { opacity: .5; cursor: default; }
   .detail { position: static; max-height: none; }
   .stats { grid-template-columns: repeat(2, 1fr); }
 }
+.usage { background: #f2f4f7; border-radius: 6px; padding: 4px 8px; display: inline-block; margin: 0 0 6px; color: #344054; }

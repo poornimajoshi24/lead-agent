@@ -24,13 +24,19 @@ function summary(step) {
   }
 }
 
-export default function AgentSteps({ steps, mode }) {
+export default function AgentSteps({ steps, mode, usage }) {
   if (!steps || steps.length === 0) return <p className="muted">No agent run yet.</p>;
   return (
     <>
       <p className="muted small">
         {mode === "llm" ? "Decided by the AI agent (max 5 steps)" : "Decided by the rule-based fallback"}
       </p>
+      {usage && usage.llm_calls > 0 && (
+        <p className="usage small">
+          {usage.model} · {usage.llm_calls} AI calls · {usage.prompt_tokens + usage.completion_tokens} tokens ·{" "}
+          {usage.seconds}s{usage.retries ? ` · ${usage.retries} rate-limit retries` : ""}
+        </p>
+      )}
       <ol className="steps">
         {steps.map((s, i) => (
           <li key={i} className={s.tool === "fallback" ? "fallback" : ""}>

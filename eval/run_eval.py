@@ -86,16 +86,27 @@ def build_case(db, case):
     return lead_id
 
 
-def run(llm, label):
+def run(llm, label, only=None):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     db = sessionmaker(bind=engine, expire_on_commit=False)()
     seed_policy_rules(db)
     cases = json.loads((ROOT / "eval" / "cases.json").read_text())
+    if only:
+        cases = [c for c in cases if c["id"] in only]
     rows, fallbacks = [], 0
+    tokens = calls = 0
+    seconds = 0.0
     for case in cases:
         lead_id = build_case(db, case)
         result = run_agent(db, lead_id, llm=llm, now=NOW)
+        u = (result.action.details or {}).get("usage") or {}
+        tokens += u.get("prompt_tokens", 0) + u.get("completion_tokens", 0)
+        calls += u.get("llm_calls", 0)
+        seconds += u.get("seconds", 0)
+        if llm.enabled:
+            print(f"  #{case['id']:>2} {result.action.action_type:<17} ({result.mode}, {u.get('llm_calls', 0)} calls)",
+                  flush=True)
         got = result.action.action_type
         fallbacks += result.mode == "fallback"
         message = (result.action.message or "").lower()
@@ -106,7 +117,7 @@ def run(llm, label):
                      "mode": result.mode, "reason": result.action.reason})
     db.close()
     return {"label": label, "rows": rows, "matched": sum(r["ok"] for r in rows), "total": len(rows),
-            "fallbacks": fallbacks}
+            "fallbacks": fallbacks, "tokens": tokens, "calls": calls, "seconds": round(seconds, 1)}
 
 
 def print_report(res):
@@ -114,15 +125,20 @@ def print_report(res):
     for r in res["rows"]:
         mark = "OK " if r["ok"] else "XX "
         print(f"{mark}#{r['id']:>2} {r['name'][:44]:<44} expected {r['expected']:<17} got {r['got']:<17} ({r['mode']})")
-    if res["fallbacks"] and res["label"].startswith("LLM"):
-        print(f"   note: {res['fallbacks']} case(s) fell back to the rules (LLM error / step limit)")
+    if res["label"].startswith("LLM"):
+        print(f"   {res['calls']} AI calls, {res['tokens']} tokens, {res['seconds']}s of AI time "
+              f"(avg {res['calls'] / max(res['total'], 1):.1f} calls per lead)")
+        if res["fallbacks"]:
+            print(f"   note: {res['fallbacks']} case(s) fell back to the rules (LLM error / step limit)")
 
 
 def to_markdown(results):
     out = ["# Eval results", "",
            "22 leads with a hand-written correct action (`eval/cases.json`), incl. 2 prompt-injection attempts. Fixed clock: 14:00 IST.", ""]
     for res in results:
-        out += [f"## {res['label']}: matched {res['matched']}/{res['total']}", "",
+        extra = (f"{res['calls']} AI calls, {res['tokens']} tokens, {res['seconds']}s of AI time. "
+                 f"Fell back to rules: {res['fallbacks']}." if res["label"].startswith("LLM") else "")
+        out += [f"## {res['label']}: matched {res['matched']}/{res['total']}", "", extra, "",
                 "| # | Case | Expected | Got | Score | |", "| --- | --- | --- | --- | --- | --- |"]
         out += [f"| {r['id']} | {r['name']} | {r['expected']} | {r['got']} | {r['score']} | {'✅' if r['ok'] else '❌'} |"
                 for r in res["rows"]]
@@ -133,19 +149,24 @@ def to_markdown(results):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rules-only", action="store_true", help="skip the LLM even if a key is set")
+    ap.add_argument("--only", help="run only these case ids, e.g. 11,12,13")
     args = ap.parse_args()
+    only = {int(x) for x in args.only.split(",")} if args.only else None
 
-    results = [run(LLMClient(api_key=""), "Rule-based fallback (baseline)")]
+    results = [run(LLMClient(api_key=""), "Rule-based fallback (baseline)", only)]
     llm = LLMClient()
     if llm.enabled and not args.rules_only:
-        results.append(run(llm, f"LLM agent ({config.LLM_MODEL})"))
+        print(f"Running the LLM agent ({config.LLM_MODEL}) on {len(only) if only else 22} leads. "
+              "Free tiers are rate-limited, so this can take a few minutes...")
+        results.append(run(llm, f"LLM agent ({config.LLM_MODEL})", only))
     elif not args.rules_only:
         print("No LLM_API_KEY set: only the rule-based baseline was run. Set it in .env to eval the LLM agent.")
 
     for res in results:
         print_report(res)
-    (ROOT / "eval" / "results.md").write_text(to_markdown(results))
-    print("\nWrote eval/results.md")
+    if not only:
+        (ROOT / "eval" / "results.md").write_text(to_markdown(results))
+        print("\nWrote eval/results.md")
 
 
 if __name__ == "__main__":

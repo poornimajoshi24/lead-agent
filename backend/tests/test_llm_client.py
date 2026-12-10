@@ -5,8 +5,9 @@ from app.llm import LLMClient, LLMError
 
 
 class Resp:
-    def __init__(self, code, body):
+    def __init__(self, code, body, headers=None):
         self.status_code, self._body, self.text = code, body, str(body)
+        self.headers = headers or {}
 
     def json(self):
         return self._body
@@ -38,8 +39,28 @@ def test_failures_become_llm_error(monkeypatch, behaviour, expected):
         return behaviour
     monkeypatch.setattr(httpx, "post", fake_post)
     with pytest.raises(LLMError, match=expected):
-        LLMClient(api_key="k").chat([], [])
+        LLMClient(api_key="k", sleep=lambda s: None).chat([], [])
 
 
 def test_disabled_without_key():
     assert LLMClient(api_key="").enabled is False
+
+
+def test_rate_limit_waits_for_retry_after_then_succeeds_and_counts_usage(monkeypatch):
+    replies = [Resp(429, {"error": "rate limit"}, {"retry-after": "7"}),
+               Resp(200, {"choices": [{"message": {"content": "ok"}}],
+                          "usage": {"prompt_tokens": 1200, "completion_tokens": 80}})]
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: replies.pop(0))
+    waits = []
+    c = LLMClient(api_key="k", sleep=waits.append)
+    assert c.chat([], [])["content"] == "ok"
+    assert waits == [7.0]
+    assert c.usage["retries"] == 1 and c.usage["llm_calls"] == 1 and c.usage["prompt_tokens"] == 1200
+
+
+def test_gives_up_after_4_attempts(monkeypatch):
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: Resp(429, {}, {}))
+    waits = []
+    with pytest.raises(LLMError, match="HTTP 429"):
+        LLMClient(api_key="k", sleep=waits.append).chat([], [])
+    assert waits == [2, 4, 8]  # backoff when no retry-after header

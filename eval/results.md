@@ -4,6 +4,8 @@
 
 ## Rule-based fallback (baseline): matched 18/22
 
+
+
 | # | Case | Expected | Got | Score | |
 | --- | --- | --- | --- | --- | --- |
 | 1 | Hot Google lead, ready to buy | call_task | call_task | 80 | ✅ |

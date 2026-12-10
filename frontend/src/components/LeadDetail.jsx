@@ -171,7 +171,7 @@ export default function LeadDetail({ leadId, onChanged }) {
           Run agent again
         </button>
       </div>
-      <AgentSteps steps={current?.details?.steps} mode={current?.details?.mode} />
+      <AgentSteps steps={current?.details?.steps} mode={current?.details?.mode} usage={current?.details?.usage} />
 
       <h3>History</h3>
       <ul className="timeline">
