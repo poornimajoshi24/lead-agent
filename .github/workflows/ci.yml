@@ -68,3 +68,22 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - working-directory: frontend
         run: npm ci && npm run build
+
+  docker:
+    name: docker compose up (whole app)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start everything with one command
+        run: docker compose up --build -d
+      - name: Wait for the API, then send leads
+        run: |
+          for i in $(seq 1 60); do curl -sf localhost:8000/health && break; sleep 2; done
+          python3 scripts/generate_fake_leads.py --send http://localhost:8000/webhooks/leads
+          sleep 3
+          curl -s localhost:8000/stats
+      - name: Dashboard is served
+        run: curl -sf localhost:5173 | grep -q "Lead Agent Dashboard"
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs

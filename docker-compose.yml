@@ -1,4 +1,7 @@
-# Day 1: only the database. Day 3 adds the backend + frontend so `docker compose up` runs everything.
+# One command runs everything:   docker compose up --build
+#   dashboard -> http://localhost:5173
+#   API docs  -> http://localhost:8000/docs
+# Then send fake leads:  python3 scripts/generate_fake_leads.py --send http://localhost:8000/webhooks/leads
 services:
   db:
     image: postgres:16
@@ -14,6 +17,29 @@ services:
       test: ["CMD-SHELL", "pg_isready -U lead -d leads"]
       interval: 5s
       retries: 10
+
+  backend:
+    build: ./backend
+    env_file:
+      - path: .env          # your LLM key lives here (optional: without it the rule-based fallback is used)
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg2://lead:lead@db:5432/leads
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: http://localhost:8000
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
 
 volumes:
   pgdata:
