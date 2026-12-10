@@ -58,9 +58,9 @@ def test_rate_limit_waits_for_retry_after_then_succeeds_and_counts_usage(monkeyp
     assert c.usage["retries"] == 1 and c.usage["llm_calls"] == 1 and c.usage["prompt_tokens"] == 1200
 
 
-def test_gives_up_after_4_attempts(monkeypatch):
+def test_gives_up_after_6_attempts(monkeypatch):
     monkeypatch.setattr(httpx, "post", lambda *a, **k: Resp(429, {}, {}))
     waits = []
     with pytest.raises(LLMError, match="HTTP 429"):
         LLMClient(api_key="k", sleep=waits.append).chat([], [])
-    assert waits == [2, 4, 8]  # backoff when no retry-after header
+    assert waits == [2, 4, 8, 16, 32]  # backoff when no retry-after header

@@ -174,3 +174,39 @@ def test_second_form_from_same_person_redoes_the_suggestion(client, db):
     assert statuses == ["cancelled", "pending_approval"]
     newest = max(db.get(Lead, lid).actions, key=lambda a: a.id)
     assert f"score {db.get(Lead, lid).score}" in newest.reason or newest.action_type != "call_task"
+
+
+def test_agent_runs_queue_so_the_llm_is_never_hit_in_parallel(client, db, monkeypatch):
+    """80 leads at once must not all call the LLM together (free tiers: 8K tokens/min)."""
+    import threading as th
+    import time
+    from app import main as app_main
+
+    state = {"now": 0, "max": 0}
+    guard = th.Lock()
+
+    class SlowLLM:
+        enabled = True
+
+        def chat(self, messages, tools):
+            with guard:
+                state["now"] += 1
+                state["max"] = max(state["max"], state["now"])
+            time.sleep(0.02)
+            with guard:
+                state["now"] -= 1
+            lead_id = int(messages[1]["content"].split()[-1].rstrip("."))
+            return tool("propose_action", lead_id=lead_id, action_type="email_followup", channel="email",
+                        message_draft="Hi, here are the details.", reason="test lead")
+
+    monkeypatch.setattr(app_main, "run_agent", lambda d, lid: run_agent(d, lid, llm=SlowLLM(), now=NOW))
+    ids = []
+    for i in range(8):
+        _, leads, _ = parse_payload(google_payload(lead_id=f"q-{i}", phone=f"90000000{i:02d}", email=f"q{i}@x.com"))
+        ids.append(ingest_lead(db, leads[0], now=NOW).lead_id)
+    threads = [th.Thread(target=app_main._agent_in_background, args=(i,)) for i in ids]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert state["max"] == 1
+    db.expire_all()
+    assert all(len(db.get(Lead, i).actions) == 1 for i in ids)

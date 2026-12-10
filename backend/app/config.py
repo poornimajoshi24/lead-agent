@@ -41,6 +41,9 @@ LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.openai.com/v1")
 LLM_MODEL = os.getenv("LLM_MODEL", "gpt-4o-mini")
 LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "20"))
 AGENT_MAX_STEPS = 5
+# How many agent runs may call the LLM at the same time. Free tiers allow few tokens per minute
+# (Groq: 8K/min), so 80 leads arriving at once must queue instead of all firing together.
+AGENT_MAX_CONCURRENT = int(os.getenv("AGENT_MAX_CONCURRENT", "1"))
 
 # Run the agent automatically when a new lead arrives.
 AUTO_RUN_AGENT = os.getenv("AUTO_RUN_AGENT", "true").lower() == "true"

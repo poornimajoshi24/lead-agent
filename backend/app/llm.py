@@ -12,8 +12,8 @@ import httpx
 from . import config
 
 RETRY_STATUSES = {429, 500, 502, 503}
-MAX_ATTEMPTS = 4
-MAX_WAIT_SECONDS = 30
+MAX_ATTEMPTS = 6
+MAX_WAIT_SECONDS = 60
 
 
 class LLMError(Exception):

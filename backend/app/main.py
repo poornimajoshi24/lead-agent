@@ -80,6 +80,7 @@ def receive_leads(background: BackgroundTasks, payload: dict = Body(...), db: Se
 
 _lead_locks: dict[int, threading.Lock] = {}
 _locks_guard = threading.Lock()
+_agent_slots = threading.BoundedSemaphore(config.AGENT_MAX_CONCURRENT)
 
 
 def _agent_in_background(lead_id: int, new_info: bool = False) -> None:
@@ -89,7 +90,7 @@ def _agent_in_background(lead_id: int, new_info: bool = False) -> None:
     apart) from running the agent twice. (Several servers would need a DB lock instead.)"""
     with _locks_guard:
         lock = _lead_locks.setdefault(lead_id, threading.Lock())
-    with lock:
+    with lock, _agent_slots:  # one run per lead, and at most N runs talking to the LLM at once
         with dbmod.SessionLocal() as db:
             if new_info:  # same person sent more info: redo the agent's suggestion (not human-touched ones)
                 supersede_agent_suggestions(db, lead_id)
